@@ -77,12 +77,21 @@ export interface Assignment {
     state: 'created' | 'working' | 'completed' | 'cancelled';
     reported?: string;
     closedAt?: number;
+    purpose?: 'inspection' | 'reinspection';
+    reinspection?: string;
+}
+export interface Measure {
+    value?: number;
+    min?: number;
+    max?: number;
+    unit?: string;
 }
 export interface Finding {
     check: Check;
     outcome: 'pass' | 'fail' | 'uncertain';
     result: string;
     photos: Photo[];
+    measure?: Measure;
 }
 export interface Report {
     id: string;
@@ -96,6 +105,67 @@ export interface Report {
     at: number;
     conforms: boolean;
     reasons: string[];
+    kind?: 'initial' | 'reinspection';
+    scope?: Check[];
+    priorReport?: string;
+    measuredMinMg?: number;
+    measuredMaxMg?: number;
+}
+export type ReinspectionState = 'requested' | 'accepted' | 'sampled' | 'reported' | 'returned' | 'reviewed' | 'concluded' | 'cancelled';
+export type ReinspectionRelation = 'identical' | 'representation' | 'supports' | 'conflicts' | 'unresolved' | 'missing';
+export interface ReinspectionDecision {
+    check: Check;
+    decision: 'adopt' | 'keep' | 'defer';
+    relation: ReinspectionRelation;
+    note: string;
+    at: number;
+    by: string;
+}
+export interface ReleaseDecision {
+    outcome: 'release' | 'hold' | 'verify' | 'merchant_confirmation';
+    allowed: boolean;
+    reasons: string[];
+    basis: {
+        seal?: string;
+        custodian?: string;
+        holds: string[];
+        waybills: {id:string;state:string}[];
+        certificate?: string;
+        composite: string;
+    };
+    note: string;
+    at: number;
+    by: string;
+}
+export interface Reinspection {
+    id: string;
+    item: string;
+    order: string;
+    requestedBy: string;
+    reason: string;
+    scope: Check[];
+    originalReport: string;
+    originalLab: string;
+    originalGroup: string;
+    certificate?: string;
+    assignment?: string;
+    report?: string;
+    priorStatus?: ItemStatus;
+    state: ReinspectionState;
+    requestedAt: number;
+    acceptedAt?: number;
+    sampledAt?: number;
+    returnedAt?: number;
+    reviewedAt?: number;
+    concludedAt?: number;
+    concludedBy?: string;
+    decisions: ReinspectionDecision[];
+    release?: ReleaseDecision;
+    note?: string;
+    confirmedAt?: number;
+    confirmedBy?: string;
+    confirmation?: 'replace_certificate' | 'followup_check' | 'no_action';
+    confirmationNote?: string;
 }
 export interface Certificate {
     id: string;
@@ -109,6 +179,7 @@ export interface Certificate {
     evidenceDigest: string;
     issuedAt: number;
     issuedBy: string;
+    findingsBasis?: {check:Check; report:string}[];
     revokedAt?: number;
     revokeReason?: string;
 }
@@ -183,14 +254,15 @@ export interface State {
     deliveries: Record<string, DeliveryReceipt>;
     returns: Record<string, import('./orders/returns.js').ReturnNotice>;
     briefings: Record<string, import('./orders/briefing.js').Briefing>;
-
+    reinspections: Record<string, Reinspection>;
 }
 export const checks: Check[] = ['identity','material','weight','appearance'];
 export const materials: Material[] = ['jade','crystal','pearl','gold','silver'];
 
 export function initial(): State {
     return {policies:{},merchants:{},labs:{},orders:{},items:{},assignments:{},
-        reports:{},certificates:{},waybills:{},holds:{},seals:{},incidents:{},inventory:{},deliveries:{},returns:{},briefings:{}};
+        reports:{},certificates:{},waybills:{},holds:{},seals:{},incidents:{},inventory:{},deliveries:{},returns:{},briefings:{},
+        reinspections:{}};
 }
 
 export class DeskError extends Error {

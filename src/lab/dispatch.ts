@@ -3,6 +3,7 @@ import {
     type Actor,type Assignment,type Item,type Lab,type Merchant,type Policy,type State,
 } from '../model.js';
 import { transfer } from '../orders/intake.js';
+import { noteReinspectionReturn,noteReinspectionSample,openReinspections } from '../release/reinspection.js';
 import type { Photo } from '../model.js';
 
 export function registerMerchant(state:State,merchant:Merchant) {
@@ -71,6 +72,9 @@ export function assign(state:State,itemId:string,expected:number,id:string,at:nu
     if (Object.values(state.holds).some(row=>row.item===itemId&&row.resolvedAt===undefined)) {
         conflict('active_hold','冻结实物不能送检');
     }
+    if (openReinspections(state,itemId).length) {
+        conflict('reinspection_open','复检未办结时不能按常规送检重新取样');
+    }
     const selected=labOptions(state,item,at).find(row=>!row.blockers.length);
     if (!selected) {
         conflict('no_lab','无独立且容量充足的检测机构');
@@ -92,6 +96,21 @@ export function cancelAssignment(state:State,id:string,expected:number,at:number
     }
     row.state='cancelled';
     row.closedAt=at;
+    if (row.purpose==='reinspection'&&row.reinspection&&state.reinspections[row.reinspection]) {
+        // Withdrawing the assignment returns the file to the counter; the original
+        // certificate stays in force until the independent desk review concludes.
+        const rein=state.reinspections[row.reinspection];
+        if (['accepted','sampled'].includes(rein.state)) {
+            rein.state='requested';
+            rein.acceptedAt=undefined;
+            rein.assignment=undefined;
+            rein.sampledAt=undefined;
+        }
+        item.status=rein.priorStatus??'received';
+        item.issue=undefined;
+        item.revision+=1;
+        return {assignment:row,item,reinspection:rein};
+    }
     item.status='received';
     item.revision+=1;
     return {assignment:row,item};
@@ -106,6 +125,7 @@ export function submitSample(state:State,id:string,expected:number,seal:string,p
     }
     const receipt=transfer(item,'lab:'+row.lab,seal,photos,'submitted',actor,at);
     row.state='working';
+    noteReinspectionSample(state,id,at);
     return {assignment:row,receipt};
 }
 
@@ -119,7 +139,9 @@ export function returnSample(state:State,id:string,expected:number,seal:string,p
     if (row.state!=='completed'||item.custodian!=='lab:'+row.lab||row.closedAt!>at) {
         conflict('not_returnable','检测未完成或实物不在机构保管');
     }
-    return transfer(item,'desk',seal,photos,'lab_return',actor,at);
+    const result=transfer(item,'desk',seal,photos,'lab_return',actor,at);
+    noteReinspectionReturn(state,id,at);
+    return result;
 }
 
 export function overdueAssignments(state:State,at:number) {

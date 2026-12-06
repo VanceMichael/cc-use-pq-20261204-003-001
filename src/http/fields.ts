@@ -79,8 +79,35 @@ export function piece(value:unknown) {
 
 export function finding(value:unknown) {
     const data=object(value);
-    return {check:check(data.check),outcome:choose(data.outcome,['pass','fail','uncertain'] as const,'检查结果'),
+    const result:{check:ReturnType<typeof check>;outcome:'pass'|'fail'|'uncertain';result:string;photos:ReturnType<typeof photos>;
+        measure?:{value?:number;min?:number;max?:number;unit?:string}}={check:check(data.check),
+        outcome:choose(data.outcome,['pass','fail','uncertain'] as const,'检查结果'),
         result:text(data.result,'检查依据',500),photos:photos(data.photos)};
+    if (data.measure!==undefined) {
+        const row=object(data.measure);
+        const measure:{value?:number;min?:number;max?:number;unit?:string}={};
+        if (row.value!==undefined) {
+            measure.value=mg(row.value);
+        }
+        if (row.min!==undefined) {
+            measure.min=mg(row.min);
+        }
+        if (row.max!==undefined) {
+            measure.max=mg(row.max);
+        }
+        if (row.unit!==undefined) {
+            measure.unit=text(row.unit,'计量单位',16);
+        }
+        if (measure.min!==undefined&&measure.max!==undefined&&measure.min>measure.max) {
+            invalid('measure_range','实测范围上下限颠倒');
+        }
+        result.measure=measure;
+    }
+    return result;
+}
+
+export function optionalMg(value:unknown) {
+    return value===undefined||value===null?undefined:mg(value);
 }
 
 export function lab(data:Input):Lab {

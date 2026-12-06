@@ -1,15 +1,19 @@
 import {
     assertVersion,compare,conflict,distinct,find,forbid,save,
-    type Actor,type Finding,type Material,type Report,type State,
+    type Actor,type Finding,type Material,type Measure,type Report,type State,
 } from '../model.js';
 import { usablePhotos } from '../orders/intake.js';
+import { noteReinspectionReport } from '../release/reinspection.js';
 
 interface EvidenceInput {
     id:string;
     seal:string;
     measuredMg:number;
+    measuredMinMg?:number;
+    measuredMaxMg?:number;
     identifiedMaterial:Material;
     findings:Finding[];
+    measure?:Measure;
 }
 
 export function submitReport(state:State,id:string,expected:number,data:EvidenceInput,actor:Actor,at:number) {
@@ -31,15 +35,31 @@ export function submitReport(state:State,id:string,expected:number,data:Evidence
     }
     const unique=distinct(data.findings.map(r=>r.check),'duplicate_finding','检查项重复登记');
     const lab=find(state.labs,actor.id,'lab');
+    let scope=order.policy.required;
+    let priorReport:string|undefined;
+    if (assigned.purpose==='reinspection') {
+        const rein=assigned.reinspection?state.reinspections[assigned.reinspection]:undefined;
+        if (!rein) {
+            conflict('reinspection_basis','复检任务缺少受理记录');
+        }
+        scope=rein.scope;
+        priorReport=rein.originalReport;
+        if (data.measuredMinMg!==undefined&&data.measuredMaxMg!==undefined&&data.measuredMinMg>data.measuredMaxMg) {
+            conflict('weight_range','实测重量范围上下限颠倒');
+        }
+    }
     if (unique.some(value=>!lab.checks.includes(value))) {
         forbid('超出机构登记的检测范围');
+    }
+    if (unique.some(value=>!scope.includes(value))) {
+        conflict('report_scope','报告检查项超出该次委托范围');
     }
     for (const row of data.findings) {
         usablePhotos(row.photos,order.policy.evidencePerFinding);
     }
     const reasons:string[]=[];
     const byCheck=new Map(data.findings.map(row=>[row.check,row]));
-    for (const check of order.policy.required) {
+    for (const check of scope) {
         const result=byCheck.get(check);
         if (!result) {
             reasons.push('missing:'+check);
@@ -47,15 +67,28 @@ export function submitReport(state:State,id:string,expected:number,data:Evidence
             reasons.push(result.outcome+':'+check);
         }
     }
-    if (item.definition.material!==data.identifiedMaterial) {
+    const low=data.measuredMinMg??data.measuredMg;
+    const high=data.measuredMaxMg??data.measuredMg;
+    if (item.definition.material!==data.identifiedMaterial&&unique.includes('material')) {
         reasons.push('material_mismatch');
     }
-    if (Math.abs(item.intake.weightMg-data.measuredMg)>order.policy.toleranceMg ||
-        Math.abs(item.definition.weightMg-data.measuredMg)>order.policy.toleranceMg) {
+    if (unique.includes('weight')&&
+        (Math.abs(item.intake.weightMg-low)>order.policy.toleranceMg ||
+        Math.abs(item.definition.weightMg-low)>order.policy.toleranceMg ||
+        Math.abs(item.intake.weightMg-high)>order.policy.toleranceMg ||
+        Math.abs(item.definition.weightMg-high)>order.policy.toleranceMg)) {
         reasons.push('weight_mismatch');
     }
     const report:Report={...data,item:assigned.item,assignment:id,lab:actor.id,at,
         conforms:!reasons.length,reasons};
+    if (assigned.purpose==='reinspection'&&assigned.reinspection) {
+        report.kind='reinspection';
+        report.scope=scope;
+        report.priorReport=priorReport;
+        report.measuredMinMg=data.measuredMinMg;
+        report.measuredMaxMg=data.measuredMaxMg;
+        noteReinspectionReport(state,assigned.reinspection,report.id,at);
+    }
     save(state.reports,report.id,report);
     assigned.state='completed';
     assigned.reported=report.id;
@@ -67,6 +100,7 @@ export function submitReport(state:State,id:string,expected:number,data:Evidence
     return report;
 }
 
+
 export function labDesk(state:State,id:string,at:number,includeClosed:boolean) {
     const lab=find(state.labs,id,'lab');
     const entries=Object.values(state.assignments).filter(row=>row.lab===lab.id)
@@ -75,7 +109,7 @@ export function labDesk(state:State,id:string,at:number,includeClosed:boolean) {
     return {lab:lab.id,limit:lab.limit,assignments:entries.map(row=>{
         const item=find(state.items,row.item,'item');
         return {id:row.id,item:row.item,material:item.definition.material,state:row.state,
-            seal:item.intake?.seal,overdue:row.due<=at&&['created','working'].includes(row.state),
+            purpose:row.purpose??'inspection',seal:item.intake?.seal,overdue:row.due<=at&&['created','working'].includes(row.state),
             due:row.due,report:row.reported,revision:item.revision};
     })};
 }

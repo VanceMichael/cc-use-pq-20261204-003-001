@@ -1,5 +1,33 @@
 import { compare,find,type State } from './model.js';
 import { openHolds } from './release/certificate.js';
+import { blockingReinspections,openReinspections } from './release/reinspection.js';
+
+function reinspectionAction(state:State,key:string) {
+    const rows=openReinspections(state,key);
+    if (!rows.length) {
+        return undefined;
+    }
+    const row=rows.sort((a,b)=>a.requestedAt-b.requestedAt||compare(a.id,b.id))[0];
+    let action:string;
+    if (Object.values(state.deliveries).some(receipt=>receipt.items.some(line=>line.item===key))) {
+        action='confirm_reinspection';
+    } else if (row.state==='requested') {
+        action='accept_reinspection';
+    } else if (row.state==='returned') {
+        action='review_reinspection';
+    } else if (row.state==='reviewed') {
+        action='conclude_reinspection';
+    } else {
+        action='continue_reinspection';
+    }
+    return {item:key,action,source:row.id,since:row.reviewedAt??row.returnedAt??row.acceptedAt??row.requestedAt};
+}
+
+function concludedAction(state:State,key:string) {
+    return blockingReinspections(state,key).map(row=>({item:key,
+        action:row.release?'refresh_certificate_or_release':'check_release',
+        source:row.id,since:row.release?.at??row.concludedAt??row.requestedAt}));
+}
 
 function parts(state:State,id:string,now:number) {
     const order=find(state.orders,id,'order');
@@ -23,6 +51,12 @@ function parts(state:State,id:string,now:number) {
         }
         for (const hold of holds) {
             rows.push({item:key,action:'resolve_hold',source:hold.id,since:hold.openedAt});
+        }
+        const rein=reinspectionAction(state,key);
+        if (rein) {
+            rows.push(rein);
+        } else if (item.status!=='expected'&&item.status!=='returned') {
+            rows.push(...concludedAction(state,key));
         }
         if (latest&&['created','working'].includes(latest.state)&&latest.due<=now&&!incident) {
             rows.push({item:key,action:latest.state==='created'?'replace_unclaimed_assignment':'contact_lab',

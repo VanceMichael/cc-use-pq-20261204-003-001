@@ -4,6 +4,7 @@ import {
 } from '../model.js';
 import { transfer,usablePhotos } from '../orders/intake.js';
 import { activeCertificate,openHolds } from './certificate.js';
+import { openReinspections } from './reinspection.js';
 
 interface BackScan {
     item:string;
@@ -71,7 +72,8 @@ export function confirmDelivery(state:State,id:string,proof:{id:string;recipient
     const entries=bill.items.map((key,i)=>{
         const item=find(state.items,key,'item');
         const certificate=activeCertificate(state,item);
-        if (certificate.id!==bill.certificates[i]||item.custodian!=='carrier:'+actor.id||openHolds(state,key).length) {
+        if (certificate.id!==bill.certificates[i]||item.custodian!=='carrier:'+actor.id||openHolds(state,key).length
+            ||openReinspections(state,key).length) {
             conflict('delivery_hold','运单至少一项已不允许送达');
         }
         return {item:key,seal:bill.seals[i],certificate:certificate.id};

@@ -4,6 +4,7 @@ import {
 } from '../model.js';
 import { transfer,usablePhotos } from '../orders/intake.js';
 import { activeCertificate,openHolds } from './certificate.js';
+import { shippingClearance,openReinspections } from './reinspection.js';
 
 interface Piece {
     item:string;
@@ -19,6 +20,10 @@ export function papersForDispatch(state:State,item:Item,seal?:string) {
     }
     if (openHolds(state,id).length) {
         conflict('active_hold','货品处于复核冻结');
+    }
+    const clearance=shippingClearance(state,id);
+    if (!clearance.clear) {
+        conflict('reinspection_release','复检尚未办结或柜台尚未核对能否继续发运');
     }
     if (seal!==undefined&&item.intake?.seal!==seal) {
         conflict('seal_mismatch','出库扫描封条与原始封样不一致');
@@ -69,6 +74,9 @@ export function accept(state:State,id:string,seals:string[],actor:Actor,at:numbe
         activeCertificate(state,item);
         if (openHolds(state,id).length) {
             conflict('active_hold','承运确认时出现冻结');
+        }
+        if (openReinspections(state,id).length) {
+            conflict('reinspection_open','复检未办结时不能凭旧出库单确认交接');
         }
     }
     row.acceptedAt=at;

@@ -18,13 +18,14 @@ function checkReport(state:State,item:Item,certificate:string) {
     if (!report) {
         return ['no_report' as const];
     }
+    const composite=Boolean(cert.findingsBasis?.length);
     const job=state.assignments[report.assignment];
     const intake=item.intake;
     const back=item.transfers.find(row=>row.purpose==='lab_return'&&row.at>=report.at&&row.from==='lab:'+report.lab);
     if (!intake||!job||job.item!==item.definition.id||job.reported!==report.id||job.lab!==report.lab
         ||report.item!==item.definition.id||report.seal!==intake.seal||!back||cert.issuedAt<back.at) {
         issue.push('chain');
-    } else if (fingerprint({intake,report,received:back})!==cert.evidenceDigest) {
+    } else if (fingerprint({intake,report,received:back})!==cert.evidenceDigest&&!composite) {
         // Older transfers can share a timestamp. The digest, not the timestamp alone,
         // identifies which physical return the signature bound.
         const matches=item.transfers.some(row=>row.purpose==='lab_return'&&row.from==='lab:'+report.lab&&
@@ -33,17 +34,29 @@ function checkReport(state:State,item:Item,certificate:string) {
             issue.push('certificate');
         }
     }
-    if (!report.conforms||report.reasons.length) {
+    if (composite) {
+        const sources=cert.findingsBasis!.map(entry=>state.reports[entry.report]);
+        if (!intake||sources.some(row=>!row||row.item!==item.definition.id||row.seal!==intake.seal)
+            ||fingerprint({intake,reports:sources,basis:cert.findingsBasis,received:back})!==cert.evidenceDigest) {
+            issue.push('certificate');
+        }
+    } else if (!report.conforms||report.reasons.length) {
         issue.push('not_conforming');
     }
     if (cert.policy!==order.policy.id||cert.serial!==intake?.seal||cert.item!==item.definition.id||cert.order!==order.id) {
         issue.push('certificate');
     }
     if (cert.material!==report.identifiedMaterial||item.definition.material!==cert.material) {
-        issue.push('material');
+        if (!composite) {
+            issue.push('material');
+        }
     }
     if (cert.weightMg!==report.measuredMg||Math.abs(cert.weightMg-item.definition.weightMg)>order.policy.toleranceMg) {
-        issue.push('weight');
+        if (!composite&&cert.weightMg!==report.measuredMg) {
+            issue.push('weight');
+        } else if (composite&&Math.abs(cert.weightMg-item.definition.weightMg)>order.policy.toleranceMg) {
+            issue.push('weight');
+        }
     }
     return issue;
 }

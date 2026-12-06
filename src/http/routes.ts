@@ -16,6 +16,8 @@ import { assign,cancelAssignment,labOptions,overdueAssignments,registerLab,regis
 import { labDesk,submitReport } from '../lab/reports.js';
 import { certificateView,issue,revoke } from '../release/certificate.js';
 import { accept,dispatch,waybillView } from '../release/shipping.js';
+import { acceptReinspection,comparison,concludeReinspection,confirmReinspection,reinspectionList,
+    reinspectionOptions,releaseCheck,requestReinspection,reviewReinspection } from '../release/reinspection.js';
 import { auditRelease } from '../release/audit.js';
 import { clearHold,suspend } from '../release/holds.js';
 import type { Journal } from '../store/journal.js';
@@ -63,6 +65,7 @@ export const routes:Route[]=[
     {method:'POST',name:'report',pattern:/^\/assignments\/([^/]+)\/report$/,roles:['lab'],
         run:({state,actor,data,now,key})=>submitReport(state,key,f.revision(data.expected),{
             id:f.id(data.id),seal:f.id(data.seal),measuredMg:f.mg(data.measuredMg),
+            measuredMinMg:f.optionalMg(data.measuredMinMg),measuredMaxMg:f.optionalMg(data.measuredMaxMg),
             identifiedMaterial:f.material(data.identifiedMaterial),findings:f.list(data.findings,f.finding,1,4,'检查项'),
         },actor,now)},
     {method:'POST',name:'lab_return',pattern:/^\/assignments\/([^/]+)\/return$/,roles:['lab'],
@@ -76,6 +79,37 @@ export const routes:Route[]=[
         run:({state,data,actor,now,key})=>suspend(state,key,f.revision(data.expected),f.id(data.id),f.text(data.reason,'冻结理由'),actor,now)},
     {method:'POST',name:'clear_hold',pattern:/^\/holds\/([^/]+)\/resolve$/,roles:['desk'],
         run:({state,data,now,key})=>clearHold(state,key,f.revision(data.expected),f.text(data.resolution,'复核结果'),now)},
+    {method:'POST',name:'reinspection_request',pattern:/^\/items\/([^/]+)\/reinspections$/,roles:['merchant','desk'],
+        run:({state,data,actor,now,key})=>requestReinspection(state,key,f.revision(data.expected),{
+            id:f.id(data.id),reason:f.text(data.reason,'复检理由'),
+            checks:data.checks===undefined?undefined:f.list(data.checks,f.check,1,4,'复检范围'),
+            report:data.report===undefined?undefined:f.id(data.report),
+        },actor,now)},
+    {method:'GET',name:'reinspection_options',pattern:/^\/reinspections\/([^/]+)\/labs$/,roles:['desk'],
+        run:({state,key,now})=>reinspectionOptions(state,key,now)},
+    {method:'POST',name:'reinspection_accept',pattern:/^\/reinspections\/([^/]+)\/accept$/,roles:['desk'],
+        run:({state,data,now,key})=>acceptReinspection(state,key,f.revision(data.expected),f.id(data.assignment),now)},
+    {method:'GET',name:'reinspection_compare',pattern:/^\/reinspections\/([^/]+)\/comparison$/,roles:['desk','merchant','lab'],
+        run:({state,key,actor})=>comparison(state,key,actor)},
+    {method:'POST',name:'reinspection_review',pattern:/^\/reinspections\/([^/]+)\/review$/,roles:['desk'],
+        run:({state,data,now,key,actor})=>reviewReinspection(state,key,f.revision(data.expected),
+            f.list(data.decisions,value=>{
+                const row=f.object(value);
+                return {check:f.check(row.check),decision:f.choose(row.decision,['adopt','keep','defer'] as const,'核对决定'),
+                    note:row.note===undefined?'':f.text(row.note,'核对依据')};
+            },0,4,'核对项'),actor,now)},
+    {method:'POST',name:'reinspection_conclude',pattern:/^\/reinspections\/([^/]+)\/conclude$/,roles:['desk'],
+        run:({state,data,now,key,actor})=>concludeReinspection(state,key,f.revision(data.expected),
+            f.text(data.note,'办结说明'),actor,now)},
+    {method:'POST',name:'reinspection_release',pattern:/^\/reinspections\/([^/]+)\/release-check$/,roles:['desk'],
+        run:({state,data,now,key,actor})=>releaseCheck(state,key,f.revision(data.expected),
+            f.text(data.note,'放行核对说明'),actor,now)},
+    {method:'POST',name:'reinspection_confirm',pattern:/^\/reinspections\/([^/]+)\/confirm$/,roles:['merchant','desk'],
+        run:({state,data,now,key,actor})=>confirmReinspection(state,key,f.revision(data.expected),
+            f.choose(data.choice,['replace_certificate','followup_check','no_action'] as const,'后续处理'),
+            f.text(data.note,'确认说明'),actor,now)},
+    {method:'GET',name:'reinspections',pattern:/^\/reinspections$/,roles:['desk','merchant','lab'],
+        run:({state,actor,query})=>reinspectionList(state,actor,query.get('open')==='1')},
     {method:'POST',name:'dispatch',pattern:/^\/waybills$/,roles:['desk'],
         run:({state,data,actor,now})=>dispatch(state,f.id(data.id),f.id(data.carrier),f.list(data.items,value=>{
             const row=f.object(value);

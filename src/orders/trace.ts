@@ -4,6 +4,7 @@ import {
 import { authorization } from './intake.js';
 import { openHolds } from '../release/certificate.js';
 import { labOptions } from '../lab/dispatch.js';
+import { openReinspections } from '../release/reinspection.js';
 
 function findings(state:State,item:Item) {
     return item.reports.map(id=>find(state.reports,id,'report'));
@@ -21,12 +22,20 @@ export function trace(state:State,id:string,actor:Actor) {
     }
     return {item,order:{id:order.id,merchant:order.merchant,policy:order.policy.id},
         reports:findings(state,item),assignments:item.assignments.map(key=>state.assignments[key]),
+        reinspections:Object.values(state.reinspections).filter(row=>row.item===id),
         holds:Object.values(state.holds).filter(row=>row.item===id)};
 }
 
 function pending(state:State,item:Item,at:number) {
     const id=item.definition.id;
     const holds=openHolds(state,id);
+    const rein=openReinspections(state,id);
+    if (rein.length&&!['assigned','inspected'].includes(item.status)) {
+        const row=rein[0];
+        const next=row.state==='requested'?'accept_reinspection':row.state==='returned'?'review_reinspection':
+            row.state==='reviewed'?'conclude_reinspection':'continue_reinspection';
+        return {next,reason:'reinspection_'+row.state,ids:[row.id]};
+    }
     switch(item.status) {
         case 'expected':
             return {next:'receive',reason:'waiting_for_item',ids:[]};

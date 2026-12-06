@@ -47,7 +47,15 @@ export function auditRelease(state:State) {
             issues.push({id,kind:'wrong_custodian'});
         }
         const cert=item.certificate?state.certificates[item.certificate]:undefined;
-        if (cert && (!state.reports[cert.report]?.conforms||state.reports[cert.report].item!==id)) {
+        if (cert&&cert.findingsBasis?.length) {
+            // Composite certificates cite the per-check sources adopted by the desk review.
+            if (cert.findingsBasis.some(entry=>{
+                const report=state.reports[entry.report];
+                return !report||report.item!==id||!report.findings.some(row=>row.check===entry.check);
+            })) {
+                issues.push({id,kind:'certificate_without_report'});
+            }
+        } else if (cert && (!state.reports[cert.report]?.conforms||state.reports[cert.report].item!==id)) {
             issues.push({id,kind:'certificate_without_report'});
         }
         if (item.status==='shipped'&&!waybillsByItem.has(id)) {
@@ -59,6 +67,27 @@ export function auditRelease(state:State) {
                 issues.push({id,kind:'invalid_assignment_binding'});
             } else if (work.reported && state.reports[work.reported]?.assignment!==assigned) {
                 issues.push({id,kind:'invalid_report_binding'});
+            } else if (work.purpose==='reinspection') {
+                const rein=work.reinspection?state.reinspections[work.reinspection]:undefined;
+                if (!rein||rein.item!==id||rein.assignment!==assigned) {
+                    issues.push({id,kind:'invalid_reinspection_binding'});
+                }
+            }
+        }
+        for (const rein of Object.values(state.reinspections)) {
+            if (rein.item!==id) {
+                continue;
+            }
+            if (rein.report) {
+                const report=state.reports[rein.report];
+                if (!report||report.item!==id||report.assignment!==rein.assignment||report.seal!==item.intake?.seal) {
+                    issues.push({id,kind:'reinspection_report_binding'});
+                }
+            }
+            if (rein.state==='reviewed'||rein.state==='concluded') {
+                if (!rein.report||!rein.decisions.length) {
+                    issues.push({id,kind:'reinspection_without_comparison'});
+                }
             }
         }
     }
